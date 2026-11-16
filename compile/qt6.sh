@@ -188,6 +188,32 @@ if [ -n "${MINGW_PREFIX:-}" ] && [ -x "${MINGW_PREFIX}/bin/windres.exe" ]; then
 	echo "==> pinned RC compiler: ${MINGW_PREFIX}/bin/windres.exe"
 fi
 
+# ---------------------------------------------------------------------------
+# MSYS2 / MinGW: do NOT let Qt pick up MSYS2's system OpenSSL.
+#
+# Qt auto-detects OpenSSL for its TLS backend plugin and, on MSYS2, finds the
+# system headers in ${MINGW_PREFIX}/include/openssl.  Those come from
+# whatever mingw-w64-x86_64-openssl the CI runner just installed (it arrives
+# as a dependency of cmake/curl, and setup-msys2 runs with update: true).  In
+# November 2026 MSYS2 moved to OpenSSL 4.x, which made the ASN1 string
+# structs opaque, and Qt 6.8.3's plugin stopped compiling:
+#     qx509_openssl.cpp:332: error: invalid use of incomplete type
+#     'ASN1_OCTET_STRING' {aka 'struct asn1_string_st'}
+# (rc9 Release run 43865021999, 2026-11-16).
+#
+# The wallet never uses Qt's TLS (no QSsl*/QNetworkAccessManager, no TLS
+# plugin imported) and links its OWN OpenSSL from libs/openssl-3.5.x, so the
+# Qt OpenSSL backend is switched off on Windows: -DINPUT_openssl=no is the
+# CMake form of Qt's -no-openssl.  This also stops the runner's OpenSSL
+# version from deciding whether the build works.
+if [ -n "${MINGW_PREFIX:-}" ]; then
+	case "$EXTRA_CMAKE" in
+		*INPUT_openssl*) : ;;   # caller already chose, respect it
+		*) EXTRA_CMAKE="$EXTRA_CMAKE -DINPUT_openssl=no" ;;
+	esac
+	echo "==> Qt OpenSSL backend: off (no system OpenSSL on MSYS2)"
+fi
+
 echo "==> configuring (static, qtbase only)"
 echo "    prefix:      $PREFIX"
 echo "    extra cmake: ${EXTRA_CMAKE:-<none>}"
@@ -255,7 +281,8 @@ echo "==> resolved feature values (confirm these match intent)"
 # `cmake -L` only lists non-advanced, non-internal ones (-LA does not help
 # either).  Grepping the cache file is the only reliable read.
 for f in opengl system_zlib system_freetype system_pcre2 system_jpeg \
-         system_png sql dbus static framework; do
+         system_png sql dbus static framework \
+         ssl openssl openssl_runtime openssl_linked schannel; do
 	# NOTE the `|| true`.  Without it this line KILLS THE SCRIPT under
 	# `set -e`: when grep matches nothing it exits 1, and a command
 	# substitution in an ASSIGNMENT propagates that status.  That is exactly
